@@ -20,11 +20,18 @@ connectDB();
 const app = express();
 
 // 4. CORS Configuration allowing Vite frontend and environment-defined production origins
-const defaultOrigins = ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:3000'];
-const allowedOrigins = (process.env.ALLOWED_ORIGINS
+const defaultOrigins = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:3000',
+  'https://sensational-rugelach-4144c8.netlify.app',
+  'https://snazzy-tartufo-938128.netlify.app'
+];
+const envOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
-  : defaultOrigins
-).map((o) => o.replace(/\/+$/, ''));
+  : [];
+// Combine default origins and environment origins into a clean deduplicated list
+const allowedOrigins = [...new Set([...defaultOrigins, ...envOrigins])].map((o) => o.replace(/\/+$/, ''));
 
 app.use(
   cors({

@@ -4,8 +4,10 @@
  */
 
 const API_BASE_URL =
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-  'http://localhost:5000/api';
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD
+    ? 'https://csp-m0j8.onrender.com/api'
+    : 'http://localhost:5000/api');
 
 const TOKEN_KEY = 'smartwaste_token';
 const USER_KEY = 'smartwaste_user';
@@ -89,7 +91,9 @@ async function request(endpoint, options = {}) {
   } catch (err) {
     if (err.name === 'TypeError' && err.message === 'Failed to fetch') {
       const networkError = new Error(
-        'Unable to connect to SmartWaste server. Please ensure the backend is running on port 5000.'
+        import.meta.env.PROD
+          ? 'Unable to connect to SmartWaste server. Please verify your internet connection or check backend service status.'
+          : 'Unable to connect to SmartWaste server. Please ensure the local backend is running.'
       );
       networkError.status = 0;
       throw networkError;
