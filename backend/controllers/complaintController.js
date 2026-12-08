@@ -1,5 +1,4 @@
-const mongoose = require('mongoose');
-const Complaint = require('../models/Complaint');
+const tidbComplaint = require('../models/tidbComplaint');
 const { isCloudinaryConfigured, uploadToCloudinary } = require('../config/cloudinary');
 
 /**
@@ -45,8 +44,8 @@ const createComplaint = async (req, res, next) => {
     }
 
     // 4. Validate coordinates if provided (optional)
-    let parsedLat = undefined;
-    let parsedLng = undefined;
+    let parsedLat = null;
+    let parsedLng = null;
 
     const hasLat = latitude !== undefined && latitude !== null && String(latitude).trim() !== '';
     const hasLng = longitude !== undefined && longitude !== null && String(longitude).trim() !== '';
@@ -79,9 +78,7 @@ const createComplaint = async (req, res, next) => {
 
     // 5. Automatic priority determination based on hazard level
     const priority =
-      normalizedCategory === 'BIOMEDICAL'
-        ? 'HIGH'
-        : normalizedCategory === 'INDUSTRIAL'
+      normalizedCategory === 'BIOMEDICAL' || normalizedCategory === 'INDUSTRIAL'
         ? 'HIGH'
         : 'MEDIUM';
 
@@ -99,20 +96,17 @@ const createComplaint = async (req, res, next) => {
       }
     }
 
-    const newComplaint = await Complaint.create({
-      citizen: req.user._id,
+    const newComplaint = await tidbComplaint.createComplaintRecord({
+      citizenId: req.user.id,
       category: normalizedCategory,
       description: String(description).trim(),
       image: imagePath,
       latitude: parsedLat,
       longitude: parsedLng,
-      address: address && String(address).trim() ? String(address).trim() : undefined,
+      address: address && String(address).trim() ? String(address).trim() : null,
       status: 'PENDING',
-      priority: priority
+      priority
     });
-
-    // Populate citizen safe details
-    await newComplaint.populate('citizen', 'name email phone');
 
     return res.status(201).json({
       success: true,
@@ -131,9 +125,7 @@ const createComplaint = async (req, res, next) => {
  */
 const getMyComplaints = async (req, res, next) => {
   try {
-    const complaints = await Complaint.find({ citizen: req.user._id })
-      .sort({ createdAt: -1 })
-      .populate('assignedWorker', 'name email phone role');
+    const complaints = await tidbComplaint.findByCitizenId(req.user.id);
 
     return res.status(200).json({
       success: true,
@@ -147,7 +139,7 @@ const getMyComplaints = async (req, res, next) => {
 
 /**
  * @route   GET /api/complaints/:id
- * @desc    Retrieve a complaint by its Complaint ID or MongoDB _id
+ * @desc    Retrieve a complaint by its Complaint ID or primary key ID
  * @access  Private
  */
 const getComplaintById = async (req, res, next) => {
@@ -161,18 +153,7 @@ const getComplaintById = async (req, res, next) => {
       });
     }
 
-    // Allow lookup by complaintId (e.g. SW-2026-8492) or MongoDB _id
-    const query = {
-      $or: [{ complaintId: searchId.toUpperCase() }]
-    };
-
-    if (mongoose.Types.ObjectId.isValid(searchId)) {
-      query.$or.push({ _id: searchId });
-    }
-
-    const complaint = await Complaint.findOne(query)
-      .populate('citizen', 'name email phone')
-      .populate('assignedWorker', 'name email phone role');
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -182,11 +163,12 @@ const getComplaintById = async (req, res, next) => {
     }
 
     // Privacy Guard: Citizens can access only their own complaints
-    const citizenId = complaint.citizen?._id
-      ? complaint.citizen._id.toString()
-      : complaint.citizen?.toString();
+    const citizenId =
+      complaint.citizen && typeof complaint.citizen === 'object'
+        ? String(complaint.citizen.id)
+        : String(complaint.citizen);
 
-    if (req.user.role === 'CITIZEN' && citizenId !== req.user._id.toString()) {
+    if (req.user.role === 'CITIZEN' && citizenId !== String(req.user.id)) {
       return res.status(403).json({
         success: false,
         message: 'Access denied: You do not have permission to view this complaint'
@@ -194,11 +176,13 @@ const getComplaintById = async (req, res, next) => {
     }
 
     // Privacy Guard: Workers can access only tasks assigned to them
-    const assignedWorkerId = complaint.assignedWorker?._id
-      ? complaint.assignedWorker._id.toString()
-      : complaint.assignedWorker?.toString();
+    const assignedWorkerId = complaint.assignedWorker
+      ? typeof complaint.assignedWorker === 'object'
+        ? String(complaint.assignedWorker.id)
+        : String(complaint.assignedWorker)
+      : null;
 
-    if (req.user.role === 'WORKER' && (!assignedWorkerId || assignedWorkerId !== req.user._id.toString())) {
+    if (req.user.role === 'WORKER' && (!assignedWorkerId || assignedWorkerId !== String(req.user.id))) {
       return res.status(403).json({
         success: false,
         message: 'Access denied: You are not assigned to this complaint'

@@ -20,8 +20,8 @@ const errorHandler = (err, req, res, next) => {
     message = `Invalid resource identifier: ${err.value}`;
   }
 
-  // Handle Mongoose duplicate key error (code 11000)
-  if (err.code === 11000) {
+  // Handle duplicate key error (MongoDB 11000 or MySQL/TiDB ER_DUP_ENTRY)
+  if (err.code === 11000 || err.code === 'ER_DUP_ENTRY' || err.errno === 1062) {
     statusCode = 409;
     const field = Object.keys(err.keyValue || {})[0] || 'field';
     message = `Duplicate value entered for ${field}. Please use another value.`;

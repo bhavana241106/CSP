@@ -1,23 +1,14 @@
-const mongoose = require('mongoose');
-const Complaint = require('../models/Complaint');
+const tidbComplaint = require('../models/tidbComplaint');
 const { isCloudinaryConfigured, uploadToCloudinary } = require('../config/cloudinary');
 
 /**
- * Helper to find complaint by custom complaintId (e.g. SW-2026-1047) or MongoDB _id
+ * Helper to extract numeric worker ID from populated or scalar assignedWorker field.
  */
-const findComplaintById = async (idParam) => {
-  const searchId = idParam ? String(idParam).trim() : '';
-  if (!searchId) return null;
-
-  const query = {
-    $or: [{ complaintId: searchId.toUpperCase() }]
-  };
-
-  if (mongoose.Types.ObjectId.isValid(searchId)) {
-    query.$or.push({ _id: searchId });
-  }
-
-  return await Complaint.findOne(query);
+const getAssignedWorkerId = (complaint) => {
+  if (!complaint || !complaint.assignedWorker) return null;
+  return typeof complaint.assignedWorker === 'object'
+    ? String(complaint.assignedWorker.id)
+    : String(complaint.assignedWorker);
 };
 
 /**
@@ -27,23 +18,17 @@ const findComplaintById = async (idParam) => {
  */
 const getAssignedTasks = async (req, res, next) => {
   try {
-    const query = { assignedWorker: req.user._id };
+    const status =
+      req.query.status && String(req.query.status).trim()
+        ? String(req.query.status).trim().toUpperCase()
+        : undefined;
 
-    // Support optional filtering by status
-    if (req.query.status && String(req.query.status).trim()) {
-      query.status = String(req.query.status).trim().toUpperCase();
-    }
+    const category =
+      req.query.category && String(req.query.category).trim()
+        ? String(req.query.category).trim().toUpperCase()
+        : undefined;
 
-    // Support optional filtering by category
-    if (req.query.category && String(req.query.category).trim()) {
-      query.category = String(req.query.category).trim().toUpperCase();
-    }
-
-    const tasks = await Complaint.find(query)
-      .sort({ createdAt: -1 })
-      .populate('citizen', 'name email phone')
-      .populate('assignedWorker', 'name email phone role')
-      .populate('verifiedBy', 'name email role');
+    const tasks = await tidbComplaint.findByWorkerId(req.user.id, { status, category });
 
     return res.status(200).json({
       success: true,
@@ -71,7 +56,7 @@ const getTaskDetails = async (req, res, next) => {
       });
     }
 
-    const complaint = await findComplaintById(searchId);
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -81,20 +66,14 @@ const getTaskDetails = async (req, res, next) => {
     }
 
     // Worker Privacy Guard: Worker can only access tasks assigned to them
-    const assignedWorkerId = complaint.assignedWorker?._id
-      ? complaint.assignedWorker._id.toString()
-      : complaint.assignedWorker?.toString();
+    const assignedWorkerId = getAssignedWorkerId(complaint);
 
-    if (!assignedWorkerId || assignedWorkerId !== req.user._id.toString()) {
+    if (!assignedWorkerId || assignedWorkerId !== String(req.user.id)) {
       return res.status(403).json({
         success: false,
         message: 'Access denied: You are not assigned to this task'
       });
     }
-
-    await complaint.populate('citizen', 'name email phone');
-    await complaint.populate('assignedWorker', 'name email phone role');
-    await complaint.populate('verifiedBy', 'name email role');
 
     return res.status(200).json({
       success: true,
@@ -114,7 +93,7 @@ const startTask = async (req, res, next) => {
   try {
     const searchId = req.params.id ? String(req.params.id).trim() : '';
 
-    const complaint = await findComplaintById(searchId);
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -124,11 +103,9 @@ const startTask = async (req, res, next) => {
     }
 
     // Only the assigned worker can start the task
-    const assignedWorkerId = complaint.assignedWorker?._id
-      ? complaint.assignedWorker._id.toString()
-      : complaint.assignedWorker?.toString();
+    const assignedWorkerId = getAssignedWorkerId(complaint);
 
-    if (!assignedWorkerId || assignedWorkerId !== req.user._id.toString()) {
+    if (!assignedWorkerId || assignedWorkerId !== String(req.user.id)) {
       return res.status(403).json({
         success: false,
         message: 'Access denied: You are not assigned to this task'
@@ -143,17 +120,14 @@ const startTask = async (req, res, next) => {
       });
     }
 
-    complaint.status = 'IN_PROGRESS';
-    await complaint.save();
-
-    await complaint.populate('citizen', 'name email phone');
-    await complaint.populate('assignedWorker', 'name email phone role');
-    await complaint.populate('verifiedBy', 'name email role');
+    const updatedTask = await tidbComplaint.updateComplaintById(complaint.id, {
+      status: 'IN_PROGRESS'
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Task started successfully and is now in progress',
-      task: complaint
+      task: updatedTask
     });
   } catch (error) {
     next(error);
@@ -169,7 +143,7 @@ const resolveTask = async (req, res, next) => {
   try {
     const searchId = req.params.id ? String(req.params.id).trim() : '';
 
-    const complaint = await findComplaintById(searchId);
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -179,11 +153,9 @@ const resolveTask = async (req, res, next) => {
     }
 
     // Only the assigned worker can resolve the task
-    const assignedWorkerId = complaint.assignedWorker?._id
-      ? complaint.assignedWorker._id.toString()
-      : complaint.assignedWorker?.toString();
+    const assignedWorkerId = getAssignedWorkerId(complaint);
 
-    if (!assignedWorkerId || assignedWorkerId !== req.user._id.toString()) {
+    if (!assignedWorkerId || assignedWorkerId !== String(req.user.id)) {
       return res.status(403).json({
         success: false,
         message: 'Access denied: You are not assigned to this task'
@@ -229,21 +201,17 @@ const resolveTask = async (req, res, next) => {
       }
     }
 
-    complaint.status = 'RESOLVED';
-    complaint.completionImage = completionImagePath;
-    complaint.resolutionNote = String(resolutionNote).trim();
-    complaint.resolvedAt = new Date();
-
-    await complaint.save();
-
-    await complaint.populate('citizen', 'name email phone');
-    await complaint.populate('assignedWorker', 'name email phone role');
-    await complaint.populate('verifiedBy', 'name email role');
+    const updatedTask = await tidbComplaint.updateComplaintById(complaint.id, {
+      status: 'RESOLVED',
+      completionImage: completionImagePath,
+      resolutionNote: String(resolutionNote).trim(),
+      resolvedAt: new Date()
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Task resolved successfully',
-      task: complaint
+      task: updatedTask
     });
   } catch (error) {
     next(error);

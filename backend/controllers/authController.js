@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const tidbUser = require('../models/tidbUser');
 
 /**
  * Generate signed JWT token
@@ -50,7 +50,7 @@ const registerUser = async (req, res, next) => {
     }
 
     // 4. Check for existing account with same email
-    const existingUser = await User.findOne({ email: normalizedEmail });
+    const existingUser = await tidbUser.findByEmailWithPassword(normalizedEmail);
     if (existingUser) {
       return res.status(409).json({
         success: false,
@@ -59,7 +59,7 @@ const registerUser = async (req, res, next) => {
     }
 
     // 5. Create user - strictly enforce CITIZEN role regardless of client body input
-    const user = await User.create({
+    const user = await tidbUser.createUser({
       name: name.trim(),
       email: normalizedEmail,
       phone: phone.trim(),
@@ -68,7 +68,7 @@ const registerUser = async (req, res, next) => {
     });
 
     // 6. Sign JWT token
-    const token = generateToken(user._id, user.role);
+    const token = generateToken(user.id, user.role);
 
     // 7. Return safe user object (no password hash)
     return res.status(201).json({
@@ -76,7 +76,7 @@ const registerUser = async (req, res, next) => {
       message: 'Citizen account registered successfully',
       token,
       user: {
-        id: user._id,
+        id: user.id,
         name: user.name,
         email: user.email,
         phone: user.phone,
@@ -110,10 +110,10 @@ const loginUser = async (req, res, next) => {
     const normalizedEmail = email.toLowerCase().trim();
 
     // 3. Check for user in database
-    const user = await User.findOne({ email: normalizedEmail });
+    const user = await tidbUser.findByEmailWithPassword(normalizedEmail);
 
     // 4. Verify user and password hash (generic error message prevents user enumeration)
-    if (!user || !(await user.matchPassword(password))) {
+    if (!user || !(await tidbUser.matchPassword(password, user.password))) {
       return res.status(401).json({
         success: false,
         message: 'Invalid email or password'
@@ -121,7 +121,7 @@ const loginUser = async (req, res, next) => {
     }
 
     // 5. Sign JWT token
-    const token = generateToken(user._id, user.role);
+    const token = generateToken(user.id, user.role);
 
     // 6. Return safe user profile and token
     return res.status(200).json({
@@ -129,12 +129,12 @@ const loginUser = async (req, res, next) => {
       message: 'Login successful',
       token,
       user: {
-        id: user._id,
+        id: user.id,
         name: user.name,
         email: user.email,
         phone: user.phone,
         role: user.role,
-        createdAt: user.createdAt
+        createdAt: user.created_at
       }
     });
   } catch (error) {
@@ -153,7 +153,7 @@ const getMe = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       user: {
-        id: req.user._id,
+        id: req.user.id,
         name: req.user.name,
         email: req.user.email,
         phone: req.user.phone,

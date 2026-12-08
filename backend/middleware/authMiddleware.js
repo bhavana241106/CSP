@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const tidbUser = require('../models/tidbUser');
 
 /**
  * Protect routes - Verifies JWT from Authorization: Bearer <token>
@@ -32,8 +32,8 @@ const protect = async (req, res, next) => {
   try {
     const decoded = jwt.verify(token, jwtSecret);
 
-    // Look up user from database to ensure account still exists and role is fresh
-    const user = await User.findById(decoded.id).select('-password');
+    // Look up user from TiDB to ensure account still exists and role is fresh
+    const user = await tidbUser.findByIdSafe(decoded.id);
 
     if (!user) {
       return res.status(401).json({

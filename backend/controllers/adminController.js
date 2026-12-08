@@ -1,24 +1,5 @@
-const mongoose = require('mongoose');
-const Complaint = require('../models/Complaint');
-const User = require('../models/User');
-
-/**
- * Helper to find complaint by either custom complaintId (e.g. SW-2026-1047) or MongoDB _id
- */
-const findComplaintById = async (idParam) => {
-  const searchId = idParam ? String(idParam).trim() : '';
-  if (!searchId) return null;
-
-  const query = {
-    $or: [{ complaintId: searchId.toUpperCase() }]
-  };
-
-  if (mongoose.Types.ObjectId.isValid(searchId)) {
-    query.$or.push({ _id: searchId });
-  }
-
-  return await Complaint.findOne(query);
-};
+const tidbComplaint = require('../models/tidbComplaint');
+const tidbUser = require('../models/tidbUser');
 
 /**
  * @route   GET /api/admin/complaints
@@ -29,49 +10,24 @@ const getAllComplaints = async (req, res, next) => {
   try {
     const { status, category, priority, search, page = 1, limit = 10 } = req.query;
 
-    const query = {};
+    const normalizedStatus = status && String(status).trim() ? String(status).trim().toUpperCase() : undefined;
+    const normalizedCategory = category && String(category).trim() ? String(category).trim().toUpperCase() : undefined;
+    const normalizedPriority = priority && String(priority).trim() ? String(priority).trim().toUpperCase() : undefined;
+    const normalizedSearch = search && String(search).trim() ? String(search).trim() : undefined;
 
-    // 1. Filter by status
-    if (status && String(status).trim()) {
-      query.status = String(status).trim().toUpperCase();
-    }
-
-    // 2. Filter by category
-    if (category && String(category).trim()) {
-      query.category = String(category).trim().toUpperCase();
-    }
-
-    // 3. Filter by priority
-    if (priority && String(priority).trim()) {
-      query.priority = String(priority).trim().toUpperCase();
-    }
-
-    // 4. Search by Complaint ID or keywords
-    if (search && String(search).trim()) {
-      const searchRegex = new RegExp(String(search).trim(), 'i');
-      query.$or = [
-        { complaintId: searchRegex },
-        { description: searchRegex },
-        { address: searchRegex }
-      ];
-    }
-
-    // 5. Pagination calculation
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
-    const skip = (pageNum - 1) * limitNum;
 
-    const totalComplaints = await Complaint.countDocuments(query);
+    const { totalComplaints, complaints } = await tidbComplaint.findAllWithFilters({
+      status: normalizedStatus,
+      category: normalizedCategory,
+      priority: normalizedPriority,
+      search: normalizedSearch,
+      pageNum,
+      limitNum
+    });
+
     const totalPages = Math.ceil(totalComplaints / limitNum) || 1;
-
-    // 6. Execute query: newest first, safe population
-    const complaints = await Complaint.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limitNum)
-      .populate('citizen', 'name email phone')
-      .populate('assignedWorker', 'name email phone role')
-      .populate('verifiedBy', 'name email role');
 
     return res.status(200).json({
       success: true,
@@ -103,7 +59,7 @@ const getComplaintDetails = async (req, res, next) => {
       });
     }
 
-    const complaint = await findComplaintById(searchId);
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -111,11 +67,6 @@ const getComplaintDetails = async (req, res, next) => {
         message: `Complaint with ID "${searchId}" not found`
       });
     }
-
-    // Fully populate relations
-    await complaint.populate('citizen', 'name email phone');
-    await complaint.populate('assignedWorker', 'name email phone role');
-    await complaint.populate('verifiedBy', 'name email role');
 
     return res.status(200).json({
       success: true,
@@ -135,7 +86,7 @@ const verifyComplaint = async (req, res, next) => {
   try {
     const searchId = req.params.id ? String(req.params.id).trim() : '';
 
-    const complaint = await findComplaintById(searchId);
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -152,19 +103,15 @@ const verifyComplaint = async (req, res, next) => {
       });
     }
 
-    complaint.status = 'VERIFIED';
-    complaint.verifiedBy = req.user._id;
-
-    await complaint.save();
-
-    await complaint.populate('citizen', 'name email phone');
-    await complaint.populate('assignedWorker', 'name email phone role');
-    await complaint.populate('verifiedBy', 'name email role');
+    const updatedComplaint = await tidbComplaint.updateComplaintById(complaint.id, {
+      status: 'VERIFIED',
+      verifiedById: req.user.id
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Complaint verified successfully',
-      complaint
+      complaint: updatedComplaint
     });
   } catch (error) {
     next(error);
@@ -180,7 +127,7 @@ const rejectComplaint = async (req, res, next) => {
   try {
     const searchId = req.params.id ? String(req.params.id).trim() : '';
 
-    const complaint = await findComplaintById(searchId);
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -206,20 +153,16 @@ const rejectComplaint = async (req, res, next) => {
       });
     }
 
-    complaint.status = 'REJECTED';
-    complaint.rejectionReason = String(rejectionReason).trim();
-    complaint.verifiedBy = req.user._id;
-
-    await complaint.save();
-
-    await complaint.populate('citizen', 'name email phone');
-    await complaint.populate('assignedWorker', 'name email phone role');
-    await complaint.populate('verifiedBy', 'name email role');
+    const updatedComplaint = await tidbComplaint.updateComplaintById(complaint.id, {
+      status: 'REJECTED',
+      rejectionReason: String(rejectionReason).trim(),
+      verifiedById: req.user.id
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Complaint rejected successfully',
-      complaint
+      complaint: updatedComplaint
     });
   } catch (error) {
     next(error);
@@ -235,7 +178,7 @@ const updatePriority = async (req, res, next) => {
   try {
     const searchId = req.params.id ? String(req.params.id).trim() : '';
 
-    const complaint = await findComplaintById(searchId);
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -263,18 +206,14 @@ const updatePriority = async (req, res, next) => {
       });
     }
 
-    complaint.priority = normalizedPriority;
-
-    await complaint.save();
-
-    await complaint.populate('citizen', 'name email phone');
-    await complaint.populate('assignedWorker', 'name email phone role');
-    await complaint.populate('verifiedBy', 'name email role');
+    const updatedComplaint = await tidbComplaint.updateComplaintById(complaint.id, {
+      priority: normalizedPriority
+    });
 
     return res.status(200).json({
       success: true,
       message: `Complaint priority updated to ${normalizedPriority}`,
-      complaint
+      complaint: updatedComplaint
     });
   } catch (error) {
     next(error);
@@ -288,9 +227,7 @@ const updatePriority = async (req, res, next) => {
  */
 const getAvailableWorkers = async (req, res, next) => {
   try {
-    const workers = await User.find({ role: 'WORKER' })
-      .select('-password')
-      .sort({ name: 1 });
+    const workers = await tidbUser.findByRole('WORKER');
 
     return res.status(200).json({
       success: true,
@@ -311,7 +248,7 @@ const assignWorker = async (req, res, next) => {
   try {
     const searchId = req.params.id ? String(req.params.id).trim() : '';
 
-    const complaint = await findComplaintById(searchId);
+    const complaint = await tidbComplaint.findByComplaintIdOrPk(searchId);
 
     if (!complaint) {
       return res.status(404).json({
@@ -337,14 +274,15 @@ const assignWorker = async (req, res, next) => {
       });
     }
 
-    if (!mongoose.Types.ObjectId.isValid(workerId)) {
+    const numericWorkerId = Number(workerId);
+    if (!Number.isInteger(numericWorkerId) || numericWorkerId <= 0) {
       return res.status(400).json({
         success: false,
         message: 'Invalid workerId format'
       });
     }
 
-    const worker = await User.findById(workerId);
+    const worker = await tidbUser.findByIdSafe(numericWorkerId);
 
     if (!worker) {
       return res.status(404).json({
@@ -361,19 +299,15 @@ const assignWorker = async (req, res, next) => {
       });
     }
 
-    complaint.assignedWorker = worker._id;
-    complaint.status = 'ASSIGNED';
-
-    await complaint.save();
-
-    await complaint.populate('citizen', 'name email phone');
-    await complaint.populate('assignedWorker', 'name email phone role');
-    await complaint.populate('verifiedBy', 'name email role');
+    const updatedComplaint = await tidbComplaint.updateComplaintById(complaint.id, {
+      assignedWorkerId: worker.id,
+      status: 'ASSIGNED'
+    });
 
     return res.status(200).json({
       success: true,
       message: `Complaint assigned to worker ${worker.name} successfully`,
-      complaint
+      complaint: updatedComplaint
     });
   } catch (error) {
     next(error);
@@ -387,56 +321,11 @@ const assignWorker = async (req, res, next) => {
  */
 const getDashboardStatistics = async (req, res, next) => {
   try {
-    const aggregationResult = await Complaint.aggregate([
-      {
-        $facet: {
-          total: [{ $count: 'count' }],
-          byStatus: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
-          byCategory: [{ $group: { _id: '$category', count: { $sum: 1 } } }],
-          byPriority: [{ $group: { _id: '$priority', count: { $sum: 1 } } }]
-        }
-      }
-    ]);
-
-    const facet = aggregationResult[0] || {};
-    const totalComplaints = facet.total?.[0]?.count || 0;
-
-    const statusMap = {};
-    (facet.byStatus || []).forEach((item) => {
-      statusMap[item._id] = item.count;
-    });
-
-    const categoryMap = {
-      BIOMEDICAL: 0,
-      INDUSTRIAL: 0,
-      GENERAL: 0
-    };
-    (facet.byCategory || []).forEach((item) => {
-      categoryMap[item._id] = item.count;
-    });
-
-    const priorityMap = {
-      LOW: 0,
-      MEDIUM: 0,
-      HIGH: 0
-    };
-    (facet.byPriority || []).forEach((item) => {
-      priorityMap[item._id] = item.count;
-    });
+    const statistics = await tidbComplaint.getStatistics();
 
     return res.status(200).json({
       success: true,
-      statistics: {
-        totalComplaints,
-        pendingComplaints: statusMap['PENDING'] || 0,
-        verifiedComplaints: statusMap['VERIFIED'] || 0,
-        rejectedComplaints: statusMap['REJECTED'] || 0,
-        assignedComplaints: statusMap['ASSIGNED'] || 0,
-        inProgressComplaints: statusMap['IN_PROGRESS'] || 0,
-        resolvedComplaints: statusMap['RESOLVED'] || 0,
-        byCategory: categoryMap,
-        byPriority: priorityMap
-      }
+      statistics
     });
   } catch (error) {
     next(error);

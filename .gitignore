@@ -21,6 +21,9 @@ build/
 backend/uploads/*
 !backend/uploads/.gitkeep
 
+# Local archives
+*.zip
+
 # Editor & IDE artifacts
 .vscode/
 .idea/

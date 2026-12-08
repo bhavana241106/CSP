@@ -3,11 +3,15 @@
  * Handles token attachment, JSON/multipart serialization, and standardized error handling.
  */
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.PROD
-    ? 'https://csp-m0j8.onrender.com/api'
-    : 'http://localhost:5000/api');
+const normalizeApiBaseUrl = (rawUrl) => {
+  const cleaned = String(rawUrl || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return 'http://localhost:5000/api';
+  return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
+};
+
+const API_BASE_URL = normalizeApiBaseUrl(
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL
+);
 
 const TOKEN_KEY = 'smartwaste_token';
 const USER_KEY = 'smartwaste_user';
@@ -91,9 +95,7 @@ async function request(endpoint, options = {}) {
   } catch (err) {
     if (err.name === 'TypeError' && err.message === 'Failed to fetch') {
       const networkError = new Error(
-        import.meta.env.PROD
-          ? 'Unable to connect to SmartWaste server. Please verify your internet connection or check backend service status.'
-          : 'Unable to connect to SmartWaste server. Please ensure the local backend is running.'
+        'Unable to connect to SmartWaste server. Please ensure the backend is running on port 5000.'
       );
       networkError.status = 0;
       throw networkError;
